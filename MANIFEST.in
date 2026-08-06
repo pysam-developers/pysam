@@ -14,7 +14,7 @@ include pysam/libc*.pxd
 include pysam/libc*.pyx
 include pysam/*.c
 include pysam/*.h
-exclude pysam/config.py
+exclude pysam/config.pxi
 exclude pysam/libc*.c
 
 include win32/*.[ch]

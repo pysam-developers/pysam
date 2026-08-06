@@ -1,11 +1,12 @@
 import os
-from typing import List, Union, NoReturn, Iterable, Any, Tuple, Optional, Protocol, TypeVar
+from typing import Dict, List, Union, NoReturn, Iterable, Any, Tuple, Optional, Protocol, TypeVar
 
 class HasFileno(Protocol):
     def fileno(self) -> int: ...
 
 def get_verbosity() -> int: ...
 def set_verbosity(level: int): ...
+def hts_features_dict() -> Dict[str, Union[str, bool]]: ...
 
 THFile = TypeVar("THFile", bound="HFile")
 

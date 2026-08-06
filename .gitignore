@@ -27,7 +27,7 @@ htslib/htscodecs.mk
 htslib/htslib.pc.tmp
 htslib/htslib-uninstalled.pc
 htslib/version.h
-pysam/config.py
+pysam/config.pxi
 
 # linking tests
 BuildRead.c
