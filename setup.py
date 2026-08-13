@@ -18,7 +18,7 @@ import importlib.metadata
 import logging
 import os
 import platform
-import re
+import shlex
 import subprocess
 import sys
 import sysconfig
@@ -49,37 +49,20 @@ def changedir(path):
         os.chdir(save_dir)
 
 
-def run_configure(option):
-    sys.stdout.flush()
+def relative_to(path, *, other):
     try:
-        # Always disable ref-cache as its code is omitted from pysam's htslib/
-        retcode = subprocess.call(
-            " ".join(("./configure", "--disable-ref-cache", option)),
-            shell=True)
-        if retcode != 0:
-            return False
+        return path.relative_to(other, walk_up=True)
+    except ValueError:
+        return path.absolute()
+    except TypeError:
+        # Remove when we can assume Python 3.12, which adds the walk_up parameter.
+        if path == other:
+            return Path(".")
+        elif not path.is_absolute() and other.parts[0] == "build":
+            up = [".."] * len(other.parts)
+            return Path(*up)/path
         else:
-            return True
-    except OSError:
-        return False
-
-
-def run_make(targets):
-    sys.stdout.flush()
-    subprocess.check_call([os.environ.get("MAKE", "make")] + targets)
-
-
-def run_make_print_config():
-    stdout = subprocess.check_output([os.environ.get("MAKE", "make"), "-s", "print-config"], encoding="ascii")
-
-    make_print_config = {}
-    for line in stdout.splitlines():
-        if "=" in line:
-            row = line.split("=")
-            if len(row) == 2:
-                make_print_config.update(
-                    {row[0].strip(): row[1].strip()})
-    return make_print_config
+            return path.absolute()
 
 
 def run_nm_defined_symbols(objfile):
@@ -162,52 +145,39 @@ def adjust_cflags(command, incdir="/usr/local/include"):
     return command, adjustments
 
 
-# This function emulates the way distutils combines settings from sysconfig,
-# environment variables, and the extension being built. It returns a dictionary
-# representing the usual set of variables, suitable for writing to a generated
-# file or for running configure (provided the returned LIBS is ignored).
-def build_config_dict(ext):
-    def env(var):
-        return [os.environ[var]] if var in os.environ else []
+def compiler_dict(compiler):
+    cflags = []
+    cppflags = []
+    cpp_opt_arg = False
+    # Separate into CPPFLAGS & CFLAGS mostly for aesthetic reasons.
+    for opt in compiler.compiler_so[1:]:
+        if opt.startswith("-D") or opt.startswith("-I") or opt.startswith("-U") or opt.startswith("-Wp,"):
+            cppflags.append(opt)
+        elif opt in ("-D", "-I", "-idirafter", "-iquote", "-isystem", "-U"):
+            cppflags.append(opt)
+            cpp_opt_arg = True
+        else:
+            if cpp_opt_arg: cppflags.append(opt)
+            else: cflags.append(opt)
+            cpp_opt_arg = False
 
-    def sc(var):
-        value = sysconfig.get_config_var(var)
-        return [value] if value is not None else []
+    ldflags = []
+    libs = []
+    for opt in compiler.linker_so[1:]:
+        if opt.startswith("-l"): libs.append(opt)
+        else: ldflags.append(opt)
 
-    def optionise(option, valuelist):
-        def quote(s): return "'"+s+"'" if " " in s else s
-        return list(quote(option+v) for v in valuelist)
-
-    def kvtuples(pairlist):
-        def appendoptvalue(t): return t[0] if t[1] is None else t[0]+"="+t[1]
-        return map(appendoptvalue, pairlist)
-
-    # For CC, select the first of these that is set
-    cc = (env('CC') + sc('CC') + ['gcc'])[0]
-
-    # distutils ignores sysconfig for CPPFLAGS
-    cppflags = " ".join(env('CPPFLAGS') + optionise('-I', ext.include_dirs) +
-                        optionise('-D', kvtuples(ext.define_macros)) +
-                        optionise('-U', ext.undef_macros))
-
-    cflags = " ".join(sc('CFLAGS') + env('CFLAGS') + sc('CCSHARED') +
-                      ext.extra_compile_args)
-
-    # distutils actually includes $CPPFLAGS here too, but that's weird and
-    # unnecessary for us as we know the output LDFLAGS will be used correctly
-    ldflags = " ".join(sc('LDFLAGS') + env('LDFLAGS') + env('CFLAGS') +
-                       optionise('-L', ext.library_dirs) +
-                       ext.extra_link_args)
-
-    # ext.libraries is computed (incorporating $LIBS etc) during configure
-    libs = " ".join(optionise('-l', ext.libraries))
-
-    return {'CC': cc, 'CPPFLAGS': cppflags, 'CFLAGS': cflags,
-            'LDFLAGS': ldflags, 'LIBS': libs}
+    return {
+        "CC": shlex.quote(compiler.compiler_so[0]),
+        "CFLAGS": shlex.join(cflags),
+        "CPPFLAGS": shlex.join(cppflags),
+        "LDFLAGS": shlex.join(ldflags),
+        "LIBS": shlex.join(libs),
+    }
 
 
-def write_configvars_header(filename, ext, prefix):
-    config = build_config_dict(ext)
+def write_configvars_header(filename, compiler, ext, prefix):
+    config = compiler_dict(compiler)
     if prefix != 'HTS':
         config['HTSDIR'] = '(unused)'
         config['CURSES_LIB'] = '(unused)'
@@ -218,64 +188,10 @@ def write_configvars_header(filename, ext, prefix):
             outf.write(f'#define {prefix}_{var} "{value}"\n')
 
 
-@contextmanager
-def set_compiler_envvars():
-    tmp_vars = []
-    for var in ['CC', 'CFLAGS', 'LDFLAGS']:
-        if var in os.environ:
-            if var == 'CFLAGS' and 'CCSHARED' in sysconfig.get_config_vars():
-                os.environ[var] += ' ' + sysconfig.get_config_var('CCSHARED')
-            print(f"# pysam: (env) {var}={os.environ[var]}")
-        elif var in sysconfig.get_config_vars():
-            value = sysconfig.get_config_var(var)
-            if var == 'CFLAGS' and 'CCSHARED' in sysconfig.get_config_vars():
-                value += ' ' + sysconfig.get_config_var('CCSHARED')
-            if var == 'CFLAGS':
-                value, adjustments = adjust_cflags(value)
-                for adj in sorted(adjustments): print(f"# pysam: adjusted CFLAGS: {adj}")
-            print(f"# pysam: (sysconfig) {var}={value}")
-            os.environ[var] = value
-            tmp_vars += [var]
-
-    try:
-        yield
-    finally:
-        for var in tmp_vars:
-            del os.environ[var]
-
-
 def truthy(s):
     if s.lower() in ["1", "true", "y", "yes"]: return True
     elif s.lower() in ["0", "false", "n", "no"]: return False
     else: return None
-
-
-def format_macro_option(name, value):
-    return f"-D{name}={value}" if value is not None else f"-D{name}"
-
-
-def configure_library(library_dir, env_options=None, options=[]):
-
-    configure_script = os.path.join(library_dir, "configure")
-
-    on_rtd = os.environ.get("READTHEDOCS") == "True"
-    # RTD has no bzip2 development libraries installed:
-    if on_rtd:
-        env_options = "--disable-bz2"
-
-    if not os.path.exists(configure_script):
-        raise ValueError(f"configure script {configure_script!r} does not exist")
-
-    with changedir(library_dir), set_compiler_envvars():
-        if env_options is not None:
-            if run_configure(env_options):
-                return env_options
-
-        for option in options:
-            if run_configure(option):
-                return option
-
-    return None
 
 
 def get_pysam_version():
@@ -307,7 +223,42 @@ class cy_build_ext(build_ext):
         super().finalize_options()
 
         if truthy(os.environ.get("PYSAM_PROFILE", "0")): self.cython_directives["profile"] = True
+        self.for_redistribution = truthy(os.environ.get("CIBUILDWHEEL", "0"))
         self.htslib = "builtin" if HTSLIB_MODE in ("shared", "separate") else "external"
+        self.htslib_configure_options = shlex.split(os.environ.get("HTSLIB_CONFIGURE_OPTIONS", ""))
+        self.make = os.environ.get("MAKE", "make")
+        if self.parallel is True or self.parallel == 0:
+            self.parallel = os.cpu_count()
+
+        # Our "options" are internal and can't be set on the command line, but adding them at
+        # this late point makes them visible in self.dump_options() for debugging and logging.
+        for opt in ("for_redistribution", "htslib", "htslib_configure_options", "make"):
+            self.user_options.append((opt, "", ""))
+
+    def check_run(self, *args, **kwargs):
+        sys.stdout.flush()
+        try:
+            self.compiler.call(list(args), **kwargs)
+        except (subprocess.CalledProcessError, OSError) as msg:
+            raise CompileError(msg)
+
+    def check_make(self, *args, **kwargs):
+        make_opts = []
+        if kwargs.pop("use_always", True) and self.force: make_opts.append("-B")
+        if kwargs.pop("use_jobs", True) and self.parallel: make_opts.extend(["-j", str(self.parallel)])
+        if not self.distribution.verbose: make_opts.append("-s")
+        self.check_run(self.make, *make_opts, *args, **kwargs)
+
+    def capture_make_variables(self, *args, **kwargs):
+        stdout = subprocess.check_output([self.make, "-s", *args], text=True, **kwargs)
+
+        d = {}
+        for line in stdout.splitlines():
+            if "=" in line:
+                key, value = line.split("=", 1)
+                d[key.strip()] = value.strip()
+
+        return d
 
     def check_ext_symbol_conflicts(self):
         """Checks for symbols defined in multiple extension modules,
@@ -364,7 +315,11 @@ class cy_build_ext(build_ext):
             ldshared = os.environ.get('LDSHARED', sysconfig.get_config_var('LDSHARED'))
             os.environ['LDSHARED'] = ldshared.replace('-bundle', '')
 
+        if self.distribution.verbose >= 2:
+            self.dump_options()
+
         super().run()
+
         try:
             if HTSLIB_MODE != 'separate':
                 self.check_ext_symbol_conflicts()
@@ -372,6 +327,49 @@ class cy_build_ext(build_ext):
             log.warning("skipping symbol collision check (invoking nm failed: %s)", e)
         except subprocess.CalledProcessError:
             log.warning("skipping symbol collision check (invoking nm failed)")
+
+    def build_htslib(self):
+        log.info("building %s 'hts' library", HTSLIB_MODE)
+        builddir = Path(self.build_temp)/"htslib"
+
+        if not (builddir/"config.status").exists() or self.force:
+            self.mkpath(builddir)
+            self.check_run(
+                relative_to(Path("htslib")/"configure", other=builddir),
+                "--disable-ref-cache",  # Always disable ref-cache as its code is omitted from pysam's htslib/
+                *(["--enable-pysam-dynamic-libs"] if sys.platform == "linux" and self.for_redistribution else []),
+                *(f"{var}={value}" for var, value in compiler_dict(self.compiler).items() if var.startswith("C")),
+                *self.htslib_configure_options,
+                cwd=builddir,
+            )
+
+        # HTSlib's Makefile doesn't support `make -B`, but touching config.h does the trick.
+        if self.force: os.utime(builddir/"config.h")
+        self.check_make("lib-static", cwd=builddir, use_always=False)
+
+        return builddir
+
+    def update_extensions(self, htslib_builddir, make_dict):
+        htslib_ext = self.ext_map["pysam.libchtslib"]
+
+        if "pysam/dynamic_libs" in make_dict["LIBHTS_OBJS"]:
+            htslib_ext.define_macros.append(("DYNAMIC_NETWORK_LIBS", None))
+
+        external_libraries = [lib.removeprefix("-l") for lib in make_dict["LIBS"].split()]
+
+        if HTSLIB_MODE == "shared":
+            # Link with the object files rather than the final htslib/libhts.a, to ensure that
+            # all object files are pulled into the link, even those not used by htslib itself.
+            htslib_objects = [str(htslib_builddir/obj) for obj in make_dict["LIBHTS_OBJS"].split()]
+
+            htslib_ext.extra_objects.extend(htslib_objects)
+            htslib_ext.libraries.extend(external_libraries)
+
+        else:
+            libhts = str(htslib_builddir/"libhts.a")
+            for ext in self.extensions:
+                ext.extra_objects.append(libhts)
+                ext.libraries.extend(external_libraries)
 
     def build_extensions(self):
         c99_flags = self.c99_compile_args()
@@ -394,6 +392,25 @@ class cy_build_ext(build_ext):
                 adjustments |= adjs
         if executables: self.compiler.set_executables(**executables)
         for adj in sorted(adjustments): print(f"checking compiler options... {adj}")
+
+        compiler_so = self.compiler.compiler_so.copy()
+
+        if self.for_redistribution:
+            # Omit all debugging symbols
+            compiler_so.append("-g0")
+
+        self.compiler.set_executables(compiler_so=compiler_so)
+        if self.distribution.verbose >= 2:
+            log.info("adjusted compiler for '%s':", self.get_command_name())
+            for var, value in compiler_dict(self.compiler).items():
+                log.info("  %s = %s", var, value)
+
+        if self.htslib == "builtin":
+            htslib_builddir = self.build_htslib()
+            make_dict = self.capture_make_variables("print-config", cwd=htslib_builddir)
+            self.update_extensions(htslib_builddir, make_dict)
+
+        write_configvars_header("samtools/samtools_config_vars.h", self.compiler, self.ext_map["pysam.libcsamtools"], "SAMTOOLS")
 
         write_if_changed(Path("pysam")/"config.pxi", self.pysam_config())
 
@@ -484,7 +501,6 @@ class clean_ext(Command):
 HTSLIB_MODE = os.environ.get("HTSLIB_MODE", "shared")
 HTSLIB_LIBRARY_DIR = os.environ.get("HTSLIB_LIBRARY_DIR", None)
 HTSLIB_INCLUDE_DIR = os.environ.get("HTSLIB_INCLUDE_DIR", None)
-HTSLIB_CONFIGURE_OPTIONS = os.environ.get("HTSLIB_CONFIGURE_OPTIONS", None)
 
 package_list = ['pysam',
                 'pysam.include',
@@ -500,85 +516,29 @@ package_dirs = {'pysam': 'pysam',
 config_headers = ["samtools/config.h",
                   "bcftools/config.h"]
 
-print(f"# pysam: htslib mode is {HTSLIB_MODE}")
-print(f"# pysam: HTSLIB_CONFIGURE_OPTIONS={HTSLIB_CONFIGURE_OPTIONS}")
-htslib_configure_options = None
-
-define_macros = []
-dynamic_files = []
 extra_compile_args = []
 
 if HTSLIB_MODE in ['shared', 'separate']:
     package_list += ['pysam.include.htslib',
                      'pysam.include.htslib.htslib']
     package_dirs.update({'pysam.include.htslib': 'htslib'})
-
-    htslib_configure_options = configure_library(
-        "htslib",
-        HTSLIB_CONFIGURE_OPTIONS,
-        ["--enable-libcurl",
-         "--disable-libcurl"])
-
-    print(f"# pysam: htslib configure options: {htslib_configure_options}")
-
-    config_headers += ["htslib/config.h"]
-    if htslib_configure_options is None:
-        # create empty config.h file
-        with open("htslib/config.h", "w") as outf:
-            outf.write(
-                "/* empty config.h created by pysam */\n")
-            outf.write(
-                "/* conservative compilation options */\n")
-
-    with changedir("htslib"):
-        htslib_make_options = run_make_print_config()
-
-    for key, value in htslib_make_options.items():
-        print(f"# pysam: htslib_config {key}={value}")
-
     external_htslib_libraries = ['z']
-    if "LIBS" in htslib_make_options:
-        external_htslib_libraries.extend(
-            [re.sub("^-l", "", x) for x in htslib_make_options["LIBS"].split(" ") if x.strip()])
-
-    for_redistribution = truthy(os.environ.get("CIBUILDWHEEL", "0"))
-
-    if for_redistribution:
-        extra_compile_args.append("-g0")  # Omit all debugging symbols
-
-    if sys.platform == "linux" and "curl" in external_htslib_libraries and for_redistribution:
-        dynamic_files.append("pysam/dynamic_libs.c")
-        define_macros.append(("DYNAMIC_NETWORK_LIBS", None))
-        # Filter out libraries that we will load dynamically at runtime
-        external_htslib_libraries = [lib for lib in external_htslib_libraries if lib not in ("curl", "crypto")]
 
 if HTSLIB_LIBRARY_DIR:
     # linking against a shared, externally installed htslib version,
     # no sources or built libhts.a required for htslib
-    htslib_objects = []
-    separate_htslib_objects = []
-    chtslib_sources = []
     htslib_library_dirs = [HTSLIB_LIBRARY_DIR]
     htslib_include_dirs = [HTSLIB_INCLUDE_DIR]
     external_htslib_libraries = ['z', 'hts']
 elif HTSLIB_MODE == 'separate':
     # add to each pysam component a separately compiled
     # htslib
-    htslib_objects = ['htslib/libhts.a']
-    separate_htslib_objects = ['htslib/libhts.a']
     htslib_library_dirs = []
     htslib_include_dirs = ['htslib']
 elif HTSLIB_MODE == 'shared':
     # link each pysam component against the same
     # htslib built from sources included in the pysam
     # package.
-
-    # Link with the object files rather than the final htslib/libhts.a, to ensure that
-    # all object files are pulled into the link, even those not used by htslib itself.
-    htslib_objects = [os.path.join("htslib", x)
-                      for x in htslib_make_options["LIBHTS_OBJS"].split(" ")]
-    separate_htslib_objects = []
-
     htslib_library_dirs = ["."]  # when using setup.py develop?
     htslib_include_dirs = ['htslib']
 else:
@@ -639,90 +599,52 @@ libraries_for_pysam_module = external_htslib_libraries + internal_htslib_librari
 # The list below uses the union of include_dirs and library_dirs for
 # reasons of simplicity.
 
-
-def prebuild_libchtslib(ext, force):
-    if HTSLIB_MODE not in ['shared', 'separate']: return
-
-    write_configvars_header("htslib/config_vars.h", ext, "HTS")
-
-    if force or not os.path.exists("htslib/libhts.a"):
-        log.info("building 'libhts.a'")
-        with changedir("htslib"):
-            # TODO Eventually by running configure here, we can set these
-            # extra flags for configure instead of hacking on ALL_CPPFLAGS.
-            args = " ".join(ext.extra_compile_args)
-            defines = " ".join([format_macro_option(*pair) for pair in ext.define_macros])
-            run_make(["ALL_CPPFLAGS=-I. " + args + " " + defines + " $(CPPFLAGS)", "lib-static"])
-    else:
-        log.warning("skipping 'libhts.a' (already built)")
-
-
-def prebuild_libcsamtools(ext, force):
-    write_configvars_header("samtools/samtools_config_vars.h", ext, "SAMTOOLS")
-
-
 modules = [
     dict(name="pysam.libchtslib",
-         prebuild_func=prebuild_libchtslib,
-         sources=["pysam/libchtslib.pyx", "pysam/htslib_util.c"] + dynamic_files + os_c_files,
-         extra_objects=htslib_objects,
+         sources=["pysam/libchtslib.pyx", "pysam/htslib_util.c"] + os_c_files,
          libraries=external_htslib_libraries),
     dict(name="pysam.libcsamtools",
-         prebuild_func=prebuild_libcsamtools,
          sources=["pysam/libcsamtools.pyx"] + glob.glob(os.path.join("samtools", "*.pysam.c")) +
          [os.path.join("samtools", "lz4", "lz4.c")] + os_c_files,
-         extra_objects=separate_htslib_objects,
          libraries=external_htslib_libraries + internal_htslib_libraries),
     dict(name="pysam.libcbcftools",
          sources=["pysam/libcbcftools.pyx"] + glob.glob(os.path.join("bcftools", "*.pysam.c")) + os_c_files,
-         extra_objects=separate_htslib_objects,
          libraries=external_htslib_libraries + internal_htslib_libraries),
     dict(name="pysam.libcutils",
          sources=["pysam/libcutils.pyx"] + os_c_files,
-         extra_objects=separate_htslib_objects,
          libraries=external_htslib_libraries + internal_htslib_libraries + internal_samtools_libraries),
     dict(name="pysam.libcalignmentfile",
          sources=["pysam/libcalignmentfile.pyx"] + os_c_files,
-         extra_objects=separate_htslib_objects,
          libraries=libraries_for_pysam_module),
     dict(name="pysam.libcsamfile",
          sources=["pysam/libcsamfile.pyx"] + os_c_files,
-         extra_objects=separate_htslib_objects,
          libraries=libraries_for_pysam_module),
     dict(name="pysam.libcalignedsegment",
          sources=["pysam/libcalignedsegment.pyx"] + os_c_files,
-         extra_objects=separate_htslib_objects,
          libraries=libraries_for_pysam_module),
     dict(name="pysam.libctabix",
          sources=["pysam/libctabix.pyx"] + os_c_files,
-         extra_objects=separate_htslib_objects,
          libraries=libraries_for_pysam_module),
     dict(name="pysam.libcfaidx",
          sources=["pysam/libcfaidx.pyx"] + os_c_files,
-         extra_objects=separate_htslib_objects,
          libraries=libraries_for_pysam_module),
     dict(name="pysam.libcbcf",
          sources=["pysam/libcbcf.pyx"] + os_c_files,
-         extra_objects=separate_htslib_objects,
          libraries=libraries_for_pysam_module),
     dict(name="pysam.libcbgzf",
          sources=["pysam/libcbgzf.pyx"] + os_c_files,
-         extra_objects=separate_htslib_objects,
          libraries=libraries_for_pysam_module),
     dict(name="pysam.libctabixproxies",
          sources=["pysam/libctabixproxies.pyx"] + os_c_files,
-         extra_objects=separate_htslib_objects,
          libraries=libraries_for_pysam_module),
     dict(name="pysam.libcvcf",
          sources=["pysam/libcvcf.pyx"] + os_c_files,
-         extra_objects=separate_htslib_objects,
          libraries=libraries_for_pysam_module),
 ]
 
 common_options = dict(
     language="c",
     extra_compile_args=extra_compile_args,
-    define_macros=define_macros,
     # for out-of-tree compilation, use absolute paths
     library_dirs=[os.path.abspath(x) for x in ["pysam"] + htslib_library_dirs],
     include_dirs=[os.path.abspath(x) for x in ["pysam"] + htslib_include_dirs + \
@@ -761,7 +683,7 @@ if __name__ == "__main__": setup(
     cmdclass={'build_ext': cy_build_ext, 'clean_ext': clean_ext},
     package_dir=package_dirs,
     package_data={'': ['*.pxd', '*.h', 'py.typed', '*.pyi'], },
-    exclude_package_data={"pysam": ["dynamic_*.h", "version.h"]},
+    exclude_package_data={"pysam": ["version.h"]},
     include_package_data=False,
     # do not pack in order to permit linking to csamtools.so
     zip_safe=False,
