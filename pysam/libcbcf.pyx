@@ -551,7 +551,8 @@ cdef bcf_get_value_count(VariantRecord record, int hl_type, int id, ssize_t *cou
     elif length == BCF_VL_A:
         count[0] = r.n_allele - 1
     elif length == BCF_VL_G:
-        count[0] = bcf_geno_combinations(bcf_ploidy(hdr, r, "G", sample), r.n_allele)
+        if sample >= 0: count[0] = bcf_geno_combinations(bcf_ploidy(hdr, r, "G", sample), r.n_allele)
+        else: count[0] = -1  # For INFO fields, treat Number=G as an unknown count
     elif length == BCF_VL_P:
         count[0] = bcf_ploidy(hdr, r, "P", sample)
     elif length == BCF_VL_VAR:

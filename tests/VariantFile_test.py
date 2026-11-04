@@ -81,13 +81,9 @@ class TestMissingSamples:
         """see issue #593"""
         fn = os.path.join(CBCF_DATADIR, filename)
         assert os.path.exists(fn)
-        expect_fail = "fixed" not in self.filename
         with pysam.VariantFile(fn) as inf:
             rec = next(inf.fetch())
-            if expect_fail:
-                with pytest.raises(ValueError): rec.info["GC"]
-            else:
-                assert rec.info["GC"] == (27, 35, 16)
+            assert rec.info["GC"] == (27, 35, 16)
 
     def testVCF(self):
         self.check(self.filename)
