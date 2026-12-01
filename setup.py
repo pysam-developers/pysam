@@ -235,10 +235,20 @@ class cy_build_ext(build_ext):
         for opt in ("for_redistribution", "htslib", "htslib_configure_options", "make"):
             self.user_options.append((opt, "", ""))
 
+    # Remove when we can assume setuptools 75.0, which accepts str or pathlike.
+    def mkpath(self, name):
+        super().mkpath(str(name))
+
     def check_run(self, *args, **kwargs):
         sys.stdout.flush()
         try:
-            self.compiler.call(list(args), **kwargs)
+            try:
+                self.compiler.call(list(args), **kwargs)
+            except AttributeError:
+                # Remove when we can assume setuptools 84.0, which provides UnixCCompiler.call().
+                assert len(kwargs) == 1
+                with changedir(kwargs["cwd"]):
+                    self.compiler.spawn([str(arg) for arg in args])
         except (subprocess.CalledProcessError, OSError) as msg:
             raise CompileError(msg)
 
