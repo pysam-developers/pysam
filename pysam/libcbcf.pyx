@@ -3588,13 +3588,16 @@ cdef class VariantRecord(object):
         Parameters
         ----------
         dst_header : VariantHeader
-            The new variant header.
+            The new variant header. Sample columns retain their positions.
+            A sample may be renamed to a new name, but a name shared by
+            both headers must refer to the same column.
 
         Raises
         ------
         ValueError
-            If the existing and new header do not have the same number of samples,
-            or `dst_header` is None.
+            If the destination sample count differs from the record's count,
+            the source header no longer names all sample columns in the
+            record, a shared sample changes column, or `dst_header` is None.
         """
         if dst_header is None:
             raise ValueError('dst_header must not be None')
@@ -3602,10 +3605,23 @@ cdef class VariantRecord(object):
         cdef bcf_hdr_t *src_hdr = self.header.ptr
         cdef bcf_hdr_t *dst_hdr = dst_header.ptr
 
+        cdef int i
+        cdef const char *name
+
         if src_hdr != dst_hdr:
             if self.ptr.n_sample != bcf_hdr_nsamples(dst_hdr):
                 msg = 'Cannot translate record.  Number of samples does not match header ({} vs {})'
                 raise ValueError(msg.format(self.ptr.n_sample, bcf_hdr_nsamples(dst_hdr)))
+
+            if self.ptr.n_sample > bcf_hdr_nsamples(src_hdr):
+                raise ValueError('Cannot translate record.  Source header has fewer samples than the record')
+
+            # bcf_translate remaps tag and contig IDs, not sample columns.
+            for i in range(self.ptr.n_sample):
+                name = src_hdr.samples[i]
+                if (strcmp(name, dst_hdr.samples[i]) != 0
+                        and bcf_hdr_id2int(dst_hdr, BCF_DT_SAMPLE, name) >= 0):
+                    raise ValueError('Cannot translate record with a different sample order')
 
             bcf_translate(dst_hdr, src_hdr, self.ptr)
             self.header = dst_header
