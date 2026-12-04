@@ -192,3 +192,88 @@ def test_format_number_LA_LR_LG(vcf_header):
     assert rec.samples["sample2"]["LAD"] == (50, 10, 30, 40)
     assert rec.samples["sample2"]["LEC"] == (11, 31, 41)
     assert rec.samples["sample2"]["LPL"] == (1,2,3,4)
+
+
+@pytest.mark.parametrize("names,moved", [
+    (("sample2", "sample1"), True), (("renamed", "sample1"), True),
+    (("sample1", "sample2"), False), (("sample1", "renamed"), False),
+    (("new1", "new2"), False),
+])
+def test_translate_sample_order(vcf_header, names, moved, tmp_path):
+    vcf_header.formats.add("GT", 1, "String", "Genotype")
+    rec = vcf_header.new_record(contig="1", start=10, alleles=("A", "C"),
+                                samples=[{"GT": (0, 0)}, {"GT": (1, 1)}])
+    target = pysam.VariantHeader()
+    target.contigs.add("1")
+    target.formats.add("GT", 1, "String", "Genotype")
+    target.add_samples(*names)
+
+    if moved:
+        with pytest.raises(ValueError, match="sample order"):
+            rec.translate(target)
+        assert rec.header is vcf_header
+        assert [s["GT"] for s in rec.samples.values()] == [(0, 0), (1, 1)]
+    else:
+        rec.translate(target)
+        path = tmp_path / "translated.vcf"
+        with pysam.VariantFile(path, "w", header=target) as output:
+            output.write(rec)
+        with pysam.VariantFile(path) as source:
+            persisted = next(source)
+            assert tuple(persisted.samples) == names
+            assert [persisted.samples[s]["GT"] for s in names] == [(0, 0), (1, 1)]
+
+
+@pytest.mark.parametrize("change_source", [False, True])
+def test_translate_rechecks_updated_sample_order(vcf_header, tmp_path, change_source):
+    path = tmp_path / "header.vcf"
+    with pysam.VariantFile(path, "w", header=vcf_header):
+        pass
+    with pysam.VariantFile(path) as reader:
+        source, target = (reader.header, vcf_header) if change_source else (vcf_header, reader.header)
+        source.new_record(contig="1", alleles=("A", "C")).translate(target)
+        reader.subset_samples(["sample2"])
+        reader.header.add_sample("sample1")
+        assert tuple(reader.header.samples) == ("sample2", "sample1")
+        with pytest.raises(ValueError, match="sample order"):
+            source.new_record(contig="1", alleles=("A", "C")).translate(target)
+
+
+def test_translate_after_appending_source_samples(vcf_header):
+    target = vcf_header.copy()
+    rec = vcf_header.new_record(contig="1", alleles=("A", "C"))
+    vcf_header.add_sample("extra")
+    rec.translate(target)
+    assert tuple(rec.samples) == ("sample1", "sample2")
+
+
+def test_translate_checks_sample_count_of_source_header(vcf_header, tmp_path):
+    vcf_header.formats.add("GT", 1, "String", "Genotype")
+    path = tmp_path / "samples.vcf"
+    with pysam.VariantFile(path, "w", header=vcf_header):
+        pass
+    with pysam.VariantFile(path) as source:
+        rec = source.header.new_record(contig="1", alleles=("A", "C"),
+                                       samples=[{"GT": (0, 0)}, {"GT": (1, 1)}])
+        source.subset_samples(["sample2"])
+        target = pysam.VariantHeader()
+        target.contigs.add("1")
+        target.formats.add("GT", 1, "String", "Genotype")
+        target.add_samples("sample2", "renamed")
+        with pytest.raises(ValueError, match="Source header has fewer samples"):
+            rec.translate(target)
+
+
+def test_translate_record_with_dropped_samples(vcf_header, tmp_path):
+    vcf_header.formats.add("GT", 1, "String", "Genotype")
+    path = tmp_path / "samples.vcf"
+    with pysam.VariantFile(path, "w", header=vcf_header) as output:
+        output.write(vcf_header.new_record(contig="1", alleles=("A", "C"),
+                                           samples=[{"GT": (0, 0)}, {"GT": (1, 1)}]))
+    with pysam.VariantFile(path, drop_samples=True) as source:
+        rec = next(source)
+        assert not rec.samples
+        target = pysam.VariantHeader()
+        target.contigs.add("1")
+        rec.translate(target)
+        assert rec.header is target
