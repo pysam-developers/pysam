@@ -259,30 +259,10 @@ def configure_library(library_dir, env_options=None, options=[]):
     return None
 
 
-def global_cython_directives():
-    directives = {}
-    if truthy(os.environ.get("PYSAM_PROFILE", "0")): directives["profile"] = True
-    return directives
-
-
 def get_pysam_version():
     sys.path.insert(0, "pysam")
     import version
     return version.__version__
-
-
-# Override sdist command to ensure Cythonized *.c files are included.
-class cythonize_sdist(sdist):
-    # Remove when setuptools (as installed on GH runners) has these options
-    if not any(opt[0] == 'owner=' for opt in sdist.user_options):
-        sdist.user_options.append(('owner=', 'u', 'Specify owner inside tar'))
-    if not any(opt[0] == 'group=' for opt in sdist.user_options):
-        sdist.user_options.append(('group=', 'g', 'Specify group inside tar'))
-
-    def run(self):
-        from Cython.Build import cythonize
-        cythonize(self.distribution.ext_modules, force=True, compiler_directives=global_cython_directives())
-        super().run()
 
 
 # Override Cythonised build_ext command to customise macOS shared libraries.
@@ -304,9 +284,10 @@ class CyExtension(Extension):
 
 
 class cy_build_ext(build_ext):
-    def initialize_options(self):
-        super().initialize_options()
-        self.cython_directives = global_cython_directives()
+    def finalize_options(self):
+        super().finalize_options()
+
+        if truthy(os.environ.get("PYSAM_PROFILE", "0")): self.cython_directives["profile"] = True
 
     def check_ext_symbol_conflicts(self):
         """Checks for symbols defined in multiple extension modules,
@@ -776,7 +757,7 @@ if __name__ == "__main__": setup(
     url="https://github.com/pysam-developers/pysam",
     packages=package_list,
     ext_modules=[CyExtension(**opts) for opts in modules],
-    cmdclass={'build_ext': cy_build_ext, 'clean_ext': clean_ext, 'sdist': cythonize_sdist},
+    cmdclass={'build_ext': cy_build_ext, 'clean_ext': clean_ext},
     package_dir=package_dirs,
     package_data={'': ['*.pxd', '*.h', 'py.typed', '*.pyi'], },
     exclude_package_data={"pysam": ["dynamic_*.h", "version.h"]},

@@ -12,10 +12,10 @@ include THANKS
 include requirements-dev.txt
 include pysam/libc*.pxd
 include pysam/libc*.pyx
-include pysam/libc*.c
 include pysam/*.c
 include pysam/*.h
 exclude pysam/config.py
+exclude pysam/libc*.c
 
 include win32/*.[ch]
 
