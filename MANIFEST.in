@@ -37,12 +37,10 @@ exclude bcftools/*config*.h
 # htslib
 include htslib/LICENSE htslib/README
 recursive-include htslib *.[ch]
-exclude htslib/*config*.h
 
 include htslib/configure.ac htslib/m4/*.m4 htslib/*.in
 include htslib/configure htslib/config.guess htslib/config.sub htslib/version.sh
 include htslib/Makefile htslib/*.mk
-exclude htslib/config.mk htslib/htscodecs.mk
 
 # documentation
 include doc/*.py doc/*.rst

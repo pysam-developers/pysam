@@ -23,8 +23,6 @@ build-backend = "setuptools.build_meta:__legacy__"
 
 [tool.cibuildwheel]
 before-all = "{project}/devtools/install-prerequisites.sh {project}/devtools/emulate-tools.py /usr/local/bin"
-# Necessary until we build libhts.a out-of-tree from within build_temp
-before-build = "make -C {project}/htslib distclean"
 
 test-requires = ["pytest"]
 test-command = "pytest {project}/tests"
