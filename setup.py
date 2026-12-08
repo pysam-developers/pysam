@@ -405,6 +405,8 @@ class cy_build_ext(build_ext):
 
         compiler_so = self.compiler.compiler_so.copy()
 
+        compiler_so = [opt for opt in compiler_so if opt not in ("-Wsign-compare", "-Wunreachable-code")]
+
         if self.for_redistribution:
             # Omit all debugging symbols
             compiler_so.append("-g0")
@@ -526,8 +528,6 @@ package_dirs = {'pysam': 'pysam',
 config_headers = ["samtools/config.h",
                   "bcftools/config.h"]
 
-extra_compile_args = []
-
 if HTSLIB_MODE in ['shared', 'separate']:
     package_list += ['pysam.include.htslib',
                      'pysam.include.htslib.htslib']
@@ -572,16 +572,6 @@ if platform.system() == 'Windows':
 else:
     include_os = []
     os_c_files = []
-    # for python 3.4, see for example
-    # http://stackoverflow.com/questions/25587039/
-    # error-compiling-rpy2-on-python3-4-due-to-werror-
-    # declaration-after-statement
-    extra_compile_args.extend([
-        "-Wno-unused",
-        "-Wno-strict-prototypes",
-        "-Wno-sign-compare",
-        "-Wno-error=declaration-after-statement",
-    ])
 
 suffix = sysconfig.get_config_var('EXT_SUFFIX')
 
@@ -654,7 +644,6 @@ modules = [
 
 common_options = dict(
     language="c",
-    extra_compile_args=extra_compile_args,
     # for out-of-tree compilation, use absolute paths
     library_dirs=[os.path.abspath(x) for x in ["pysam"] + htslib_library_dirs],
     include_dirs=[os.path.abspath(x) for x in ["pysam"] + htslib_include_dirs + \
