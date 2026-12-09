@@ -48,6 +48,12 @@ def changedir(path):
         os.chdir(save_dir)
 
 
+def truthy(s):
+    if s.lower() in ["1", "true", "y", "yes"]: return True
+    elif s.lower() in ["0", "false", "n", "no"]: return False
+    else: return None
+
+
 def relative_to(path, *, other):
     try:
         return path.relative_to(other, walk_up=True)
@@ -187,12 +193,6 @@ def write_configvars_header(filename, compiler, ext, prefix):
             outf.write(f'#define {prefix}_{var} "{value}"\n')
 
 
-def truthy(s):
-    if s.lower() in ["1", "true", "y", "yes"]: return True
-    elif s.lower() in ["0", "false", "n", "no"]: return False
-    else: return None
-
-
 def get_pysam_version():
     sys.path.insert(0, "pysam")
     import version
@@ -201,23 +201,7 @@ def get_pysam_version():
 
 # Override Cythonised build_ext command to customise macOS shared libraries.
 
-class CyExtension(Extension):
-    def __init__(self, *args, **kwargs):
-        self._init_func = kwargs.pop("init_func", None)
-        self._prebuild_func = kwargs.pop("prebuild_func", None)
-        super().__init__(*args, **kwargs)
-
-    def extend_includes(self, includes):
-        self.include_dirs.extend(includes)
-
-    def extend_macros(self, macros):
-        self.define_macros.extend(macros)
-
-    def extend_extra_objects(self, objs):
-        self.extra_objects.extend(objs)
-
-
-class cy_build_ext(build_ext):
+class pysam_build_ext(build_ext):
     def finalize_options(self):
         super().finalize_options()
 
@@ -428,10 +412,6 @@ class cy_build_ext(build_ext):
         super().build_extensions()
 
     def build_extension(self, ext):
-
-        if isinstance(ext, CyExtension) and ext._init_func:
-            ext._init_func(ext)
-
         if not self.inplace:
             ext.library_dirs.append(os.path.join(self.build_lib, "pysam"))
 
@@ -458,9 +438,6 @@ class cy_build_ext(build_ext):
                 ext.extra_link_args = []
 
             ext.extra_link_args += ['-Wl,-rpath,$ORIGIN']
-
-        if isinstance(ext, CyExtension) and ext._prebuild_func:
-            ext._prebuild_func(ext, self.force)
 
         super().build_extension(ext)
 
@@ -677,8 +654,8 @@ if __name__ == "__main__": setup(
     classifiers=[_f for _f in classifiers.split("\n") if _f],
     url="https://github.com/pysam-developers/pysam",
     packages=package_list,
-    ext_modules=[CyExtension(**opts) for opts in modules],
-    cmdclass={'build_ext': cy_build_ext, 'clean_ext': clean_ext},
+    ext_modules=[Extension(**opts) for opts in modules],
+    cmdclass={'build_ext': pysam_build_ext, 'clean_ext': clean_ext},
     package_dir=package_dirs,
     package_data={'': ['*.pxd', '*.h', 'py.typed', '*.pyi'], },
     exclude_package_data={"pysam": ["version.h"]},
