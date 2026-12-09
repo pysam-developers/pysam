@@ -1,6 +1,9 @@
+#define HTS_BUILDING_LIBRARY // Enables HTSLIB_EXPORT, see htslib/hts_defs.h
+#include <config.h>
+
 #include <dlfcn.h>
 
-#include "htslib/hts_log.h"
+#include "../htslib/hts_log.h"
 
 #include "dynamic_curl.h"
 #include "dynamic_openssl.h"

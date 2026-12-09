@@ -44,7 +44,7 @@ DEALINGS IN THE SOFTWARE.  */
 #include "htslib/kstring.h"
 #include "hts_time_funcs.h"
 
-#include "../pysam/dynamic_curl.h"
+#include "pysam/dynamic_curl.h"
 
 typedef struct s3_auth_data {
     kstring_t id;
@@ -136,7 +136,7 @@ static void s3_sign_sha256(const void *key, int key_len, const unsigned char *d,
 
 #elif defined HAVE_HMAC
 
-#include "../pysam/dynamic_openssl.h"
+#include "pysam/dynamic_openssl.h"
 
 #define DIGEST_BUFSIZ EVP_MAX_MD_SIZE
 #define SHA256_DIGEST_BUFSIZE SHA256_DIGEST_LENGTH

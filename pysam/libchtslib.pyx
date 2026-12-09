@@ -33,7 +33,14 @@ from warnings import warn
 ## Constants
 ########################################################################
 
-__all__ = ['get_verbosity', 'set_verbosity', 'set_runtime_libraries', 'HFile', 'HTSFile']
+__all__ = [
+    'get_verbosity',
+    'hts_features_dict',
+    'set_runtime_libraries',
+    'set_verbosity',
+    'HFile',
+    'HTSFile',
+]
 
 # maximum genomic coordinace
 cdef int MAX_POS = (1 << 31) - 1
@@ -42,6 +49,8 @@ cdef tuple FORMAT_CATEGORIES = ('UNKNOWN', 'ALIGNMENTS', 'VARIANTS', 'INDEX', 'R
 cdef tuple FORMATS = ('UNKNOWN', 'BINARY_FORMAT', 'TEXT_FORMAT', 'SAM', 'BAM', 'BAI', 'CRAM', 'CRAI',
                       'VCF', 'BCF', 'CSI', 'GZI', 'TBI', 'BED')
 cdef tuple COMPRESSION = ('NONE', 'GZIP', 'BGZF', 'CUSTOM')
+
+include "config.pxi"
 
 
 ########################################################################
@@ -79,6 +88,22 @@ def set_runtime_libraries(**kwargs):
         csoname = _runtime_libraries[lib] = force_bytes(soname)
         if lib == "libcurl": dynamic_set_libcurl_soname(csoname)
         elif lib == "libcrypto": dynamic_set_libcrypto_soname(csoname)
+
+
+cpdef hts_features_dict():
+    cdef unsigned int features = hts_features()
+    return {
+        "profile": _config_profile,
+        "htslib": _config_htslib,
+        "libcurl": (features & HTS_FEATURE_LIBCURL) != 0,
+        "S3": (features & HTS_FEATURE_S3) != 0,
+        "GCS": (features & HTS_FEATURE_GCS) != 0,
+        "libdeflate": (features & HTS_FEATURE_LIBDEFLATE) != 0,
+        "lzma": (features & HTS_FEATURE_LZMA) != 0,
+        "bzip2": (features & HTS_FEATURE_BZIP2) != 0,
+        "plugins": (features & HTS_FEATURE_PLUGINS) != 0,
+        "htscodecs": hts_test_feature(HTS_FEATURE_HTSCODECS).decode("ascii"),
+    }
 
 
 ########################################################################

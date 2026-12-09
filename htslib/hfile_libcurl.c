@@ -46,7 +46,7 @@ DEALINGS IN THE SOFTWARE.  */
 #include "htslib/kstring.h"
 #include "htslib/khash.h"
 
-#include "../pysam/dynamic_curl.h"
+#include "pysam/dynamic_curl.h"
 
 // Number of seconds to take off auth_token expiry, to allow for clock skew
 // and slow servers

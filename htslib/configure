@@ -640,6 +640,8 @@ static_LIBS
 static_LDFLAGS
 private_LIBS
 pc_requires
+EXTRA_LIBHTS_OBJS
+LIBCURL_LIBS
 CRYPTO_LIBS
 s3
 hts_ref_cache_test_opts
@@ -735,6 +737,7 @@ with_plugin_dir
 with_plugin_path
 enable_ref_cache
 enable_s3
+enable_pysam_dynamic_libs
 enable_year2038
 '
       ac_precious_vars='build_alias
@@ -1382,6 +1385,8 @@ Optional Features:
   --enable-plugins        enable separately-compiled plugins for file access
   --disable-ref-cache     build CRAM reference caching proxy
   --enable-s3             support Amazon AWS S3 URLs
+  --enable-pysam-dynamic-libs
+                          include pysam/dynamic_libs.c in the library
   --enable-year2038       support timestamps after 2038
 
 Optional Packages:
@@ -5194,6 +5199,7 @@ printf '%s\n' "no" >&6; }
 	fi
 fi
 
+EXTRA_LIBHTS_OBJS=
 need_crypto=no
 pc_requires=
 static_LDFLAGS=$LDFLAGS
@@ -6914,6 +6920,7 @@ esac
 fi
 fi
 
+LIBCURL_LIBS=
 libcurl=disabled
 if test "$enable_libcurl" != no; then
   libcurl_devel=ok
@@ -7033,6 +7040,7 @@ fi
 
 printf '%s\n' "#define HAVE_LIBCURL 1" >>confdefs.h
 
+    LIBCURL_LIBS=-lcurl
     libcurl=enabled
   elif test "$enable_libcurl" = check; then
     { printf '%s\n' "$as_me:${as_lineno-$LINENO}: WARNING: libcurl not enabled: $libcurl_devel" >&5
@@ -8679,6 +8687,8 @@ fi
 
 
 
+
+
 ac_config_files="$ac_config_files config.mk htslib.pc.tmp:htslib.pc.in"
 
 ac_config_links="$ac_config_links htscodecs.mk:$selected_htscodecs_mk"
@@ -8700,6 +8710,26 @@ case "$srcdir" in
   /*) HTSDIRslash_if_relsrcdir= ;;
   *)  HTSDIRslash_if_relsrcdir='$(HTSDIR)/' ;;
 esac
+
+
+
+# Check whether --enable-pysam-dynamic-libs was given.
+if test ${enable_pysam_dynamic_libs+y}
+then :
+  enableval=$enable_pysam_dynamic_libs;
+fi
+
+
+if test "$enable_pysam_dynamic_libs" = yes && test "$libcurl" = enabled
+then :
+  CPPFLAGS="$CPPFLAGS -DDYNAMIC_NETWORK_LIBS"
+   EXTRA_LIBHTS_OBJS="$EXTRA_LIBHTS_OBJS pysam/dynamic_libs.o"
+   # Omit libraries that we will load dynamically at runtime
+   LIBCURL_LIBS=
+   CRYPTO_LIBS=
+fi
+
+ac_config_commands="$ac_config_commands pysam-mkdir"
 
 
 cat >confcache <<\_ACEOF
@@ -9364,6 +9394,7 @@ do
     "htslib.mk") CONFIG_LINKS="$CONFIG_LINKS htslib.mk:htslib.mk" ;;
     "htslib_vars.mk") CONFIG_FILES="$CONFIG_FILES htslib_vars.mk:builddir_vars.mk.in" ;;
     "mkdir") CONFIG_COMMANDS="$CONFIG_COMMANDS mkdir" ;;
+    "pysam-mkdir") CONFIG_COMMANDS="$CONFIG_COMMANDS pysam-mkdir" ;;
 
   *) as_fn_error $? "invalid argument: '$ac_config_target'" "$LINENO" 5;;
   esac
@@ -9957,6 +9988,7 @@ printf '%s\n' "$as_me: executing $ac_file commands" >&6;}
      as_dir=test/fuzz; as_fn_mkdir_p
      as_dir=test/longrefs; as_fn_mkdir_p
      as_dir=test/tabix; as_fn_mkdir_p ;;
+    "pysam-mkdir":C) as_dir=pysam; as_fn_mkdir_p ;;
 
   esac
 done # for ac_tag
