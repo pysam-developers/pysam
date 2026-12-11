@@ -1769,6 +1769,15 @@ class TestBuildingReadsWithoutHeader:
 
 
 class TestForwardStrandValues(ReadTest):
+    def test_missing_sequence(self):
+        a = self.build_read()
+        a.query_sequence = None
+
+        a.is_reverse = False
+        assert a.get_forward_sequence() is None
+        a.is_reverse = True
+        assert a.get_forward_sequence() is None
+
     def test_sequence_is_complemented(self):
         a = self.build_read()
         a.is_reverse = False
@@ -1791,7 +1800,16 @@ class TestForwardStrandValues(ReadTest):
         a.is_reverse = True
         assert a.get_forward_sequence() == reviguity
 
-    def test_qualities_are_complemented(self):
+    def test_missing_qualities(self):
+        a = self.build_read()
+        a.query_qualities = None
+
+        a.is_reverse = False
+        assert a.get_forward_qualities() is None
+        a.is_reverse = True
+        assert a.get_forward_qualities() is None
+
+    def test_qualities_are_reversed(self):
         a = self.build_read()
         a.is_reverse = False
         fwd_qual = a.query_qualities

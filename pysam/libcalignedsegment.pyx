@@ -2092,13 +2092,16 @@ cdef class AlignedSegment:
 
     def get_forward_qualities(self):
         """return the original base qualities of the read sequence,
-        in the same format as the :attr:`query_qualities` property.
+        in the same format as the :attr:`query_qualities` property,
+        or None if the record has no base qualities.
 
         Reads mapped to the reverse strand have their base qualities stored
         reversed in the BAM file. This method returns such reads' base qualities
         reversed back to their original orientation.
         """
-        if self.is_reverse:
+        if self.query_qualities is None:
+            return None
+        elif self.is_reverse:
             return self.query_qualities[::-1]
         else:
             return self.query_qualities
