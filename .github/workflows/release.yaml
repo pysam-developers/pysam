@@ -13,12 +13,17 @@ jobs:
   build_wheels:
     runs-on: ${{ case(matrix.kind == 'macos',
                       case(matrix.arch == 'arm', 'macos-latest', 'macos-15-intel'),
-                      case(matrix.arch == 'arm', 'ubuntu-24.04-arm', 'ubuntu-latest')) }}
+                      case(matrix.arch == 'arm', 'ubuntu-24.04-arm',
+                           matrix.arch == 'riscv', 'ubuntu-24.04-riscv',
+                           'ubuntu-latest')) }}
     strategy:
       matrix:
         kind: [macos, many, musl]
-        arch: [arm, intel]
+        arch: [arm, intel, riscv]
         build: ["cp39-* cp310-* cp311-*", "cp312-* cp313-*", "cp314-* cp315-*"]
+        exclude:
+          - kind: macos
+            arch: riscv
 
     steps:
       - name: Checkout pysam
@@ -46,8 +51,10 @@ jobs:
 
           CIBW_MANYLINUX_X86_64_IMAGE:  manylinux_2_28
           CIBW_MANYLINUX_AARCH64_IMAGE: manylinux_2_28
+          CIBW_MANYLINUX_RISCV64_IMAGE: manylinux_2_39
           CIBW_MUSLLINUX_X86_64_IMAGE:  musllinux_1_2
           CIBW_MUSLLINUX_AARCH64_IMAGE: musllinux_1_2
+          CIBW_MUSLLINUX_RISCV64_IMAGE: musllinux_1_2
 
       - name: Check wheelhouse
         run:  devtools/artifactname.py wheelhouse/*.whl >> $GITHUB_ENV

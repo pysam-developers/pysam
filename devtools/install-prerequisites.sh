@@ -2,8 +2,13 @@
 
 if test -x /usr/bin/dnf; then
     echo Installing prerequisites via dnf...
-    dnf -y install epel-release
-    dnf -y install zlib-devel bzip2-devel xz-devel curl-devel openssl-devel samtools bcftools htslib-tools
+    dnf -y install zlib-devel bzip2-devel xz-devel curl-devel openssl-devel
+    if dnf -y install epel-release && dnf -y install samtools bcftools htslib-tools; then
+        :
+    else
+        echo Test prerequisites unavailable via dnf\; will emulate
+        emulate=yes
+    fi
 
 elif test -x /usr/bin/yum; then
     if yum -y install epel-release; then
