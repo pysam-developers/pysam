@@ -5,6 +5,7 @@ expected=$EXPECTED_ARCH
 arch=$(uname -m)
 case $arch in
     arm*|aarch*)  actual=arm ;;
+    riscv64)      actual=riscv ;;
     x86*)         actual=intel ;;
     *)
 	echo Unrecognized uname result $arch >&2
