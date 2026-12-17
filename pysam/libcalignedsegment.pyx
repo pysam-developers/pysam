@@ -58,6 +58,7 @@ import array
 import string
 import ctypes
 import struct
+import sys
 
 from cpython cimport array as c_array
 from cpython.bytearray cimport PyByteArray_FromStringAndSize, PyByteArray_GET_SIZE
@@ -269,6 +270,10 @@ cdef inline void update_bin(bam1_t * src):
     src.core.bin = hts_reg2bin(src.core.pos, bam_endpos(src), 14, 5)
 
 
+cdef extern from "htslib/hts_endian.h" nogil:
+    uint32_t le_to_u32(const uint8_t *buf)
+
+
 # optional tag data manipulation
 cdef convert_binary_tag(uint8_t * tag):
     """return bytesize, number of values and array of values
@@ -281,7 +286,7 @@ cdef convert_binary_tag(uint8_t * tag):
     byte_size = aux_type2size(auxtype)
     tag += 1
     # get number of values in array
-    nvalues = (<int32_t*>tag)[0]
+    nvalues = le_to_u32(tag)
     tag += 4
 
     # define python array
@@ -292,9 +297,10 @@ cdef convert_binary_tag(uint8_t * tag):
     # copy data
     memcpy(c_values.data.as_voidptr, <uint8_t*>tag, nvalues * byte_size)
 
-    # no need to check for endian-ness as bam1_core_t fields
-    # and aux_data are in host endian-ness. See sam.c and calls
-    # to swap_data
+    # aux_data is stored little-endian, so convert to host order on
+    # big-endian machines
+    if sys.byteorder == "big" and byte_size > 1:
+        c_values.byteswap()
     return byte_size, nvalues, c_values
 
 
@@ -412,7 +418,7 @@ cdef DATATYPE2FORMAT = {
     ord('a'): ('c', 1)}
 
 
-cdef inline pack_tags(tags):
+cdef inline pack_tags(tags, bint native=False):
     """pack a list of tags. Each tag is a tuple of (tag, tuple).
 
     Values are packed into the most space efficient data structure
@@ -421,7 +427,7 @@ cdef inline pack_tags(tags):
     Returns a format string and the associated list of arguments to be
     used in a call to struct.pack_into.
     """
-    fmts, args = ["<"], []
+    fmts, args = ["=" if native else "<"], []
 
     # htslib typecode
     cdef uint8_t typecode
@@ -477,6 +483,9 @@ cdef inline pack_tags(tags):
             # use array.tostring() to retrieve byte representation and
             # save as bytes
             datafmt = "2sBBI%is" % (len(value) * DATATYPE2FORMAT[typecode][1])
+            if not native and sys.byteorder == "big" and value.itemsize > 1:
+                value = array.array(value.typecode, value)
+                value.byteswap()
             args.extend([pytag[:2],
                          ord("B"),
                          typecode,
@@ -2582,11 +2591,13 @@ cdef class AlignedSegment:
         elif typecode == b'B':
             # the following goes through python, needs to be cleaned up
             # pack array using struct
-            fmt, args = pack_tags([(tag, value, value_type)])
+            fmt, args = pack_tags([(tag, value, value_type)],True)
 
             # remove tag and type code as set by bam_aux_append
-            # first four chars of format (<2sB)
-            fmt = '<' + fmt[4:]
+            # first four chars of format (=2sB): byte-order prefix, tag, 'B'.
+            # Keep the prefix ('=' host order, as bam_aux_append converts
+            # to little-endian itself) and drop the other three chars.
+            fmt = fmt[0] + fmt[4:]
             # first two values to pack
             args = args[2:]
             value_size = struct.calcsize(fmt)

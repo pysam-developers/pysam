@@ -301,12 +301,19 @@ cdef tuple char_array_to_tuple(const char **a, ssize_t n, int free_after=0):
             free(a)
 
 
+cdef extern from "htslib/hts_endian.h" nogil:
+    int16_t le_to_i16(const uint8_t *buf)
+    int32_t le_to_i32(const uint8_t *buf)
+    float le_to_float(const uint8_t *buf)
+
+
 cdef bcf_array_to_object(void *data, int type, ssize_t n, ssize_t count, int scalar):
     cdef char    *datac
     cdef int8_t  *data8
-    cdef int16_t *data16
-    cdef int32_t *data32
-    cdef float   *dataf
+    cdef uint8_t *datau8
+    cdef int16_t  v16
+    cdef int32_t  v32
+    cdef float    vf
     cdef int      i
     cdef bytes    b
 
@@ -336,23 +343,26 @@ cdef bcf_array_to_object(void *data, int type, ssize_t n, ssize_t count, int sca
                     break
                 value.append(data8[i] if data8[i] != bcf_int8_missing else None)
         elif type == BCF_BT_INT16:
-            data16 = <int16_t *>data
+            datau8 = <uint8_t *>data
             for i in range(n):
-                if data16[i] == bcf_int16_vector_end:
+                v16 = le_to_i16(datau8 + 2 * i)
+                if v16 == bcf_int16_vector_end:
                     break
-                value.append(data16[i] if data16[i] != bcf_int16_missing else None)
+                value.append(v16 if v16 != bcf_int16_missing else None)
         elif type == BCF_BT_INT32:
-            data32 = <int32_t *>data
+            datau8 = <uint8_t *>data
             for i in range(n):
-                if data32[i] == bcf_int32_vector_end:
+                v32 = le_to_i32(datau8 + 4 * i)
+                if v32 == bcf_int32_vector_end:
                     break
-                value.append(data32[i] if data32[i] != bcf_int32_missing else None)
+                value.append(v32 if v32 != bcf_int32_missing else None)
         elif type == BCF_BT_FLOAT:
-            dataf = <float *>data
+            datau8 = <uint8_t *>data
             for i in range(n):
-                if bcf_float_is_vector_end(dataf[i]):
+                vf = le_to_float(datau8 + 4 * i)
+                if bcf_float_is_vector_end(vf):
                     break
-                value.append(dataf[i] if not bcf_float_is_missing(dataf[i]) else None)
+                value.append(vf if not bcf_float_is_missing(vf) else None)
         else:
             raise TypeError('unsupported info type code')
 
