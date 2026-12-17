@@ -393,7 +393,7 @@ def _pysam_dispatch(collection,
     n = len(args)
     method = force_bytes(method)
     collection = force_bytes(collection)
-    args = [force_bytes(a) for a in args]
+    args = [os.fsencode(a) for a in args]
 
     # allocate two more for first (dummy) argument (contains command)
     cdef int extra_args = 0

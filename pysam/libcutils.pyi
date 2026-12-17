@@ -1,12 +1,14 @@
 from array import array
 from typing import Iterable, Optional, Tuple, Union
 
+from pysam.libchtslib import StrOrBytesPath
+
 def get_encoding_error_handler() -> str: ...
 def set_encoding_error_handler(name: str) -> str: ...
 def _pysam_dispatch(
     collection: str,
     method: str,
-    args: Optional[Iterable[str]],
+    args: Optional[Iterable[StrOrBytesPath]],
     catch_stdout: bool = ...,
     is_usage: bool = ...,
     save_stdout: Optional[str] = ...,
