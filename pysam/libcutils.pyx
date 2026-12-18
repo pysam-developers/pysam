@@ -326,7 +326,7 @@ def _pysam_dispatch(collection,
             if skip_next:
                 skip_next = False
                 continue
-            if arg.startswith('-'):
+            if os.fspath(arg).startswith('-'):
                 # Skip next argument for e.g. '--min-shift' '12' or '-m' '12' but not '-m12'
                 if arg in ARGUMENTS:
                     skip_next = True
