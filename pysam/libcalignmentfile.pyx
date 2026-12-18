@@ -1149,9 +1149,9 @@ cdef class AlignmentFile(HTSFile):
 
         .. note::
 
-            Calling this method will change the file position.
-            This might interfere with any iterators that have
-            not re-opened the file.
+            For an indexed BAM opened by filename, this method reopens
+            the file to look up the mate, leaving the current file
+            position unchanged.
 
         .. note::
 
