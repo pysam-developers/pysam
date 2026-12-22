@@ -56,6 +56,9 @@ class TestFastaFile:
     def test_fetch_with_region_is_equivalent(self):
         assert self.file.fetch("chr1", 10, 20) == self.file.fetch(region="chr1:11-20")
 
+    def test_fetch_with_region_start_only_is_equivalent(self):
+        assert self.file.fetch("chr1", 10) == self.file.fetch(region="chr1:11")
+
     def testLength(self):
         assert len(self.file) == 2
 

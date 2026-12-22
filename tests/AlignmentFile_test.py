@@ -958,6 +958,9 @@ class TestExceptions:
     def testBackwardsOrderOldFormat(self):
         with pytest.raises(ValueError): self.samfile.fetch(region="chr1:100-10")
 
+    def testRegionWithStartOnly(self):
+        assert self.samfile.count(region="chr1:100") == self.samfile.count("chr1", 99)
+
     def testOutOfRangeNegativeNewFormat(self):
         with pytest.raises(ValueError): self.samfile.fetch("chr1", 5, -10)
         with pytest.raises(ValueError): self.samfile.fetch("chr1", 5, 0)
