@@ -274,7 +274,7 @@ cpdef parse_region(contig=None,
             contig, coord = region.split(":")
             parts = coord.split("-")
             rstart = int(parts[0]) - 1
-            if len(parts) >= 1:
+            if len(parts) >= 2:
                 rstop = int(parts[1])
         else:
             contig = region
