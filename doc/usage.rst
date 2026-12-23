@@ -307,7 +307,8 @@ the following functions are provided:
 
    :param args: Arguments to be passed to the samtools subcommand.
    :param bool catch_stdout: Whether to return stdout as the function's value.
-   :param str save_stdout: Filename to which stdout should be written.
+   :param save_stdout: Filename to which stdout should be written.
+   :type save_stdout: str or os.PathLike
    :param bool split_lines: Whether to split the return value into a list of lines.
    :returns: Standard output if it was caught, otherwise None.
 

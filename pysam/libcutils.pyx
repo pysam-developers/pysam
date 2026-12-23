@@ -346,7 +346,7 @@ def _pysam_dispatch(collection,
 
     # redirect stdout to file
     if save_stdout:
-        stdout_f = save_stdout
+        stdout_f = os.fspath(save_stdout)
         stdout_f_bytes = force_bytes(stdout_f)
         stdout_h = c_open(stdout_f_bytes, O_WRONLY|O_CREAT|O_TRUNC, 0o666)
         if stdout_h == -1:

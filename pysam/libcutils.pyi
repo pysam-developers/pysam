@@ -11,7 +11,7 @@ def _pysam_dispatch(
     args: Optional[Iterable[StrOrBytesPath]],
     catch_stdout: bool = ...,
     is_usage: bool = ...,
-    save_stdout: Optional[str] = ...,
+    save_stdout: Optional[StrOrBytesPath] = ...,
 ) -> Tuple[int, Union[bytes, str], Union[bytes, str]]: ...
 def parse_region(
     contig: Optional[str] = ...,
