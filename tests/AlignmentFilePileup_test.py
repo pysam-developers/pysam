@@ -356,3 +356,44 @@ class TestPileUpColumns:
             "".join([chr(min(126, x + 33)) for x in l]) for l in pysam_result]
 
         assert pysam_result == samtools_result
+
+
+class TestPileupIndels:
+    """Compare insertions and deletions with the output of samtools mpileup."""
+
+    fn_fasta = os.path.join(BAM_DATADIR, "ex1.fa")
+
+    @pytest.mark.parametrize("flag", [0, 16])
+    @pytest.mark.parametrize("cigar", [
+        "4M3I4M",
+        "4M3D4M",
+        "4M2D3I4M",  # insertion directly after a deletion
+        "2S4M2D3I4M3S",
+        "4M5N3I4M",  # insertion directly after a reference skip
+        "4M3I2D4M",  # deletion directly after an insertion
+        "4M2D3I",
+        "4M2D3I1D4M",
+        "4M1P2I4M",  # padded alignments
+        "4M1I2P1I4M",
+        "4M2D1P2I4M",
+    ])
+    def test_indels_match_samtools(self, tmp_path, cigar, flag):
+        fn = str(tmp_path / "indels.bam")
+        header = pysam.AlignmentHeader.from_references(["chr1", "chr2"], [1575, 1584])
+        read = pysam.AlignedSegment(header)
+        read.query_name = "read1"
+        read.flag = flag
+        read.reference_id = 0
+        read.reference_start = 100
+        read.mapping_quality = 60
+        read.cigarstring = cigar
+        read.query_sequence = "ACGTTGCAAGCTTCAG"[:read.infer_query_length()]
+        read.query_qualities_str = "I" * read.query_length
+        with pysam.AlignmentFile(fn, "wb", header=header) as outf:
+            outf.write(read)
+
+        expected = PileupTestUtils.build_query_bases_with_samtoolspysam("-B", "-f", self.fn_fasta, fn)
+        with pysam.FastaFile(self.fn_fasta) as fasta:
+            result = PileupTestUtils.build_query_bases_with_pysam(
+                fn, fastafile=fasta, stepper="samtools", compute_baq=False)
+        assert ["".join(x) for x in result] == expected
