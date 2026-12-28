@@ -3167,6 +3167,7 @@ cdef class PileupColumn:
           reference. The latter requires a reference sequence file to have
           been given, e.g. via `pileup(fastafile = ...)`. If no reference
           sequence is available, skipped bases are represented as 'N's.
+          Padding within an insertion is represented as '*'.
 
         Returns
         -------
@@ -3179,13 +3180,17 @@ cdef class PileupColumn:
         cdef uint32_t c = 0
         cdef uint8_t cc = 0
         cdef uint8_t rb = 0
+        cdef int del_len = 0
         cdef kstring_t * buf = &self.buf
+        cdef kstring_t ins
         cdef const bam_pileup1_t * p = NULL
 
         if self.plp == NULL or self.plp[0] == NULL:
             raise ValueError("PileupColumn accessed after iterator finished")
 
         buf.l = 0
+        ins.l = ins.m = 0
+        ins.s = NULL
 
         # todo: reference sequence to count matches/mismatches
         # todo: convert assertions to exceptions
@@ -3225,16 +3230,20 @@ cdef class PileupColumn:
                 else:
                     kputc(b'*', buf)
             if add_indels:
+                del_len = -p.indel
                 if p.indel > 0:
+                    # also sets del_len if a deletion follows the insertion
+                    if bam_plp_insertion(p, &ins, &del_len) < 0:
+                        free(ins.s)
+                        raise MemoryError("could not retrieve inserted bases")
                     kputc(b'+', buf)
-                    kputw(p.indel, buf)
-                    for j from 1 <= j <= p.indel:
-                        cc = seq_nt16_str[bam_seqi(bam_get_seq(p.b), p.qpos + j)]
-                        kputc(strand_mark_char(cc, p.b), buf)
-                elif p.indel < 0:
+                    kputw(ins.l, buf)
+                    for j from 0 <= j < ins.l:
+                        kputc(strand_mark_char(ins.s[j], p.b), buf)
+                if del_len > 0:
                     kputc(b'-', buf)
-                    kputw(-p.indel, buf)
-                    for j from 1 <= j <= -p.indel:
+                    kputw(del_len, buf)
+                    for j from 1 <= j <= del_len:
                         # TODO: out-of-range check here?
                         if self.reference_sequence == NULL:
                             cc = b'N'
@@ -3245,6 +3254,8 @@ cdef class PileupColumn:
                 kputc(b'$', buf)
 
             kputc(b':', buf)
+
+        free(ins.s)
 
         if buf.l == 0:
             # could be zero if all qualities are too low
